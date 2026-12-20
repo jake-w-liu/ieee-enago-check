@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+.tox/
+*.egg-info/
+build/
+dist/
+.coverage
+.coverage.*
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+# Keep manuscripts and local report records out of source control.
+*.pdf
+*.docx
+*.lqr.json
+*.local.json
+*.sarif
+private/

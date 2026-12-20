@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ieee-enago-check"
+version = "0.1.0"
+description = "Independent offline manuscript preflight and comparison with saved IEEE language reports"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "Jake W. Liu" }]
+keywords = ["academic-writing", "ieee", "offline", "grammar", "latex"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Text Processing :: Linguistic",
+]
+
+[project.optional-dependencies]
+pdf = ["pypdf>=5,<8"]
+grammar = ["harper-py==0.2.0"]
+full = ["pypdf>=5,<8", "harper-py==0.2.0"]
+
+[project.scripts]
+ieee-enago-check = "ieee_enago_check.cli:main"
+
+[project.urls]
+Repository = "https://github.com/jake-w-liu/ieee-enago-check"
+Issues = "https://github.com/jake-w-liu/ieee-enago-check/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ieee_enago_check"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/examples", "/LICENSE", "/README.md", "/CHANGELOG.md", "/tox.ini", "/pyproject.toml"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 96
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]

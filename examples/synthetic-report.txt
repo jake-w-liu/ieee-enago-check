@@ -1,0 +1,15 @@
+Language check report
+File after.tex
+Journal Fictional Journal of Calibration (synthetic example)
+Checked on 01 January 2030
+Global score: 100
+Correctness 100
+0 errors
+Readability 100
+0 errors
+Conciseness 100
+0 errors
+Formal tone 100
+0 errors
+Inclusive language 100
+0 errors
