@@ -326,6 +326,13 @@ _DEPENDENT = re.compile(
     r"about|along|toward|at|during|outside|inside|beyond|like|except)\s+$",
     re.I,
 )
+# In "Testing the sensors is easy", the sensors are the object.
+# Keep checks for clauses introduced by "assuming" or ending at a comma,
+# as in "Thinking the sensors is faulty, we replaced them."
+_GERUND_START = re.compile(
+    r"(?:^|[.!?;]\s+)(?!(?:assuming|providing|supposing)\b)[a-z]{2,}ing\s+$", re.I
+)
+_BEFORE_COMMA = re.compile(r"[^.!?;,]*(?:\.\d[^.!?;,]*)*,")
 _CONDITION = re.compile(r"\b(?:if|whether|unless)\s+$", re.I)
 _RELATIVE = re.compile(r"\b(?:who|whom|which|that)\s+[\w'-]+(?:\s+[\w'-]+){0,3}\s+$", re.I)
 _NEW_CLAUSE = re.compile(
@@ -425,10 +432,17 @@ def builtin(block: Block) -> Iterator[Finding]:
                 ):
                     continue
             if rule in {"singular-agreement", "plural-agreement", "agreement-each"}:
-                prefix = text[max(0, m.start() - 72) : m.start()]
+                left = max(0, start - 72)
+                prefix = text[left:start]
                 if (
                     _DEPENDENT.search(prefix) and not _NEW_CLAUSE.search(prefix)
                 ) or _RELATIVE.search(prefix):
+                    continue
+                if (
+                    rule == "plural-agreement"
+                    and _GERUND_START.search(text, left, start)
+                    and not _BEFORE_COMMA.match(text, end)
+                ):
                     continue
                 # Preserve the irrealis in "if the price were lower".
                 if _CONDITION.search(prefix) and m[0].lower().endswith("were"):

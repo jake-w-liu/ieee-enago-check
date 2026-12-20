@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Recognize a gerund as the subject in sentences such as “Recycling the devices reduces waste.” The built-in checker previously treated the plural object as the subject. It still flags agreement errors in conditions and checks the following sentence independently.
+
 ## 0.1.2
 
 - Distinguish compound nouns such as “rate change” from verbs when checking subject–verb agreement. Highlight the verb when a compound subject has the wrong predicate.

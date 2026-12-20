@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ieee-enago-check"
-version = "0.1.2"
+version = "0.1.3"
 description = "Independent offline manuscript preflight and comparison with saved IEEE language reports"
 readme = "README.md"
 license = "MIT"

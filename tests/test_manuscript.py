@@ -125,6 +125,27 @@ class Manuscript(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(rule, self.rules(text))
 
+    def test_plural_object_of_a_gerund_is_not_the_subject(self):
+        for text in (
+            "Recycling the devices reduces waste.",
+            "We finished early. Checking these filters\nis easy.",
+            "Reviewing the test results has helped.",
+            "Knowing the results is helpful.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.rules(text), [])
+
+        for text in (
+            "Recycling the devices reduces waste. The filters is clean.",
+            "This morning the filters is clean.",
+            "Assuming the devices is new would be a mistake.",
+            "Thinking the values is 1.5, we started.",
+            "The corresponding filters is clean.",
+        ):
+            with self.subTest(text=text):
+                (hit,) = self.check(text)["findings"]
+                self.assertEqual((hit["rule"], hit["match"]), ("plural-agreement", "is"))
+
     def test_compound_heads_can_be_nouns_in_either_position(self):
         for text in (
             "A late frost explains the rate change on Monday.",
