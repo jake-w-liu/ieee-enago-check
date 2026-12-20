@@ -125,6 +125,77 @@ class Manuscript(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(rule, self.rules(text))
 
+    def test_compound_heads_can_be_nouns_in_either_position(self):
+        for text in (
+            "A late frost explains the rate change on Monday.",
+            "One delayed delivery triggers a rate increase on weekends.",
+            "We tracked the rate change over time.",
+            "We observe the rate increase.",
+            "Record the rate change on Friday.",
+            "The committee reviewed the test report.",
+            "We noted the rate increase because the fare was higher.",
+            "The price fell, so the rate change measures demand.",
+            "The rate increase on Monday was temporary.",
+            "The test result surprised the baker.",
+            "The test result agreed with the label.",
+            "The rate change also affects sales.",
+            "The rate increase accounts for the difference.",
+            "The rate increase shifts the burden to shops.",
+            "The sample yield fell.",
+            "These sample yields differ.",
+            "Those test displays are new.",
+            "These sample lists include dates.",
+            "The model uses results from a survey.",
+            "The table lists changes in attendance.",
+            "This device uses change detection.",
+            "These test reports the clerk filed were late.",
+            "If the rate were higher, we would wait.",
+            "The rate changes because demand varies.",
+            "The rates change because demand varies.",
+            "The rate and the count change together.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.check(text)["findings"], [])
+
+    def test_compound_agreement_locates_only_the_predicate(self):
+        for text, bad, good, number in (
+            ("The rate change\nare temporary.", "are", "is", "singular"),
+            ("The test result show damage.", "show", "shows", "singular"),
+            ("The rate change measure demand.", "measure", "measures", "singular"),
+            ("These rate changes\nis temporary.", "is", "are", "plural"),
+            ("Those test reports contains dates.", "contains", "contain", "plural"),
+            ("The test results suggests a delay.", "suggests", "suggest", "plural"),
+            ("The recorded sample yields differs.", "differs", "differ", "plural"),
+            ("The rate change on Fridays.", "change", "changes", "singular"),
+            ("The rate increase rapidly.", "increase", "increases", "singular"),
+            ("The design change lives.", "change", "changes", "singular"),
+            ("The device change speed.", "change", "changes", "singular"),
+            ("As a result the rate change over time.", "change", "changes", "singular"),
+            ("On Mondays the rate change early.", "change", "changes", "singular"),
+            ("If the rate change, we wait.", "change", "changes", "singular"),
+            ("We ask whether the rate change.", "change", "changes", "singular"),
+            ("The rate change because demand grew.", "change", "changes", "singular"),
+            ("We stopped because the rate change.", "change", "changes", "singular"),
+            ("Sales rose, so the rate change with demand.", "change", "changes", "singular"),
+            ("The rates changes because demand grew.", "changes", "change", "plural"),
+            ("The rates changes on Fridays.", "changes", "change", "plural"),
+            ("The test results measures the delay.", "measures", "measure", "plural"),
+        ):
+            with self.subTest(text=text):
+                (hit,) = self.check(text)["findings"]
+                self.assertEqual((hit["rule"], hit["match"]), (number + "-agreement", bad))
+                self.assertEqual(hit["line"], text[: text.index(bad)].count("\n") + 1)
+                self.assertEqual(self.check(text.replace(bad, good))["findings"], [])
+
+    def test_compound_demonstratives(self):
+        for text, old, new in (
+            ("This test reports are late.", "This", "These"),
+            ("These test reports an error.", "These", "This"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.rules(text), ["demonstrative-number"])
+                self.assertEqual(self.rules(text.replace(old, new)), [])
+
     def test_legitimate_repetition_and_contrasts(self):
         for text in (
             "The power increase is small.",

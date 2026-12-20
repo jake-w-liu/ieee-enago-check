@@ -1,3 +1,3 @@
 """Independent, local language preflight for technical manuscripts."""
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"

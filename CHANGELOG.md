@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- Distinguish compound nouns such as “rate change” from verbs when checking subject–verb agreement. Highlight the verb when a compound subject has the wrong predicate.
+- Check agreement inside conditional clauses while allowing the subjunctive in phrases such as “if the price were lower”.
+- Recognize “measure” in agreement and modal checks. Keep the scoring formula unchanged.
+
 ## 0.1.1
 
 - Count prose without artificial citation and cross-reference numbers. Preserve common TeX accents and locate the first word of multiline captions, titles and headings.

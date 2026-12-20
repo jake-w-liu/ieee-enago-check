@@ -98,7 +98,7 @@ VERBS = {
         "allow cause produce increase decrease reach collapse conceal widen follow "
         "travel vanish cross stay underestimate overestimate differ vary approach depend "
         "remain converge satisfy change hold appear exceed cover match imply explain "
-        "pass become"
+        "pass become measure"
     ).split()
 }
 VERBS.update(are="is", were="was", have="has", do="does")
@@ -112,14 +112,41 @@ _MODIFIERS = (
     r"total|average|mean|peak|relative|absolute|maximum|minimum|same|new)\s+){0,2}"
 )
 _QUALIFIER = rf"(?:\s+of\s+(?:the|their|our|its|these|those|this|that)\s+{_MODIFIERS}(?:{_NOUN}|{_PLURAL}))?"
-# In "the signal change is small", "change" is a noun, not a predicate.
-_NOUN_OR_VERB = set(
+# An ambiguous stem can head a compound noun ("test report") or act as a
+# verb ("tests report"). Prefer the compound if a separate predicate follows.
+_NOUN_OR_VERB = (
     "change increase decrease result list report plot lead cross stay use "
-    "approach reach collapse match cover display yield cause hold pass".split()
+    "approach reach collapse match cover display yield cause hold pass measure".split()
+)
+_HEAD = _either(_NOUN_OR_VERB)
+_PLURAL_HEADS = {VERBS[word] for word in _NOUN_OR_VERB}
+_HEADS = _either(sorted(_PLURAL_HEADS))
+_CLEAR_BASE = _either(word for word in VERBS if word not in _NOUN_OR_VERB)
+_DETERMINER = r"(?:the|an?|our|their|its|this|that|these|those)"
+_MODAL = r"(?:can|could|may|might|must|will|would|should)"
+# A final -eed often belongs to the stem, as in "change speed".
+_PAST = r"(?:[a-z]{3,}(?<!e)ed|agreed|became|began|came|did|fell|grew|rose|took|went)"
+# In "these test reports the clerk filed were late" the next determiner
+# starts a relative clause. A determiner alone would suggest a direct object.
+_OBJECT = re.compile(
+    rf"\s+{_DETERMINER}\b(?!\s+[\w-]+\s+{_PAST}\s+(?:{_BASE}|{_THIRD})\b)", re.I
 )
 _COMPOUND_TAIL = re.compile(
-    rf"\s+(?:{_THIRD}|can|could|may|might|must|will|would|should|"
+    r"\s+(?:(?:(?:on|over|with|per)\s+(?:the\s+)?[\w-]+\s+)?"
+    r"(?:(?:also|even|often|[a-z]+ly)\s+)?"
+    rf"(?:{_THIRD}|{_MODAL}|{_PAST}|"
+    rf"[a-z]{{3,}}s(?=\s+(?:(?:for|to|on|with|in|from)\s+)?{_DETERMINER}\b))|"
     r"of|in|for|at|due|between|from|after|before|under|as|and|or)\b",
+    re.I,
+)
+# Look left for object uses such as "we tracked the rate change". The
+# intransitive "result" in "as a result" cannot introduce a direct object.
+# Require evidence of a subject for an unfamiliar verb ending in -s.
+_OBJECT_PREFIX = re.compile(
+    rf"\b(?!results?\b)(?:{_BASE}|{_THIRD}|{_MODAL}|{_PAST}|let|see|saw|note|read|track|"
+    r"record|observe|consider|monitor|model|"
+    rf"(?:{_DETERMINER}|one|each)\s+(?:[\w-]+\s+){{1,3}}"
+    r"(?!(?:whereas|unless|thus)\b)[a-z]{3,}s)\s+$",
     re.I,
 )
 _PAREN = r"(?:\s+\([a-z -]{1,32}\))?"
@@ -141,7 +168,8 @@ _PATTERNS = (
         "plural-agreement",
         "correctness",
         rf"(?:\b(?:these|those|both|the|our|their|its)\s+{_MODIFIERS}|^|(?<=[.?!])\s+)"
-        rf"{_PLURAL}{_QUALIFIER}(?:\s+⟨math⟩\s+and\s+⟨math⟩)?{_PAREN}\s+(?P<verb>{_THIRD})\b(?!-)",
+        rf"(?:{_PLURAL}|{_NOUN}\s+(?P<compound>{_HEADS})){_QUALIFIER}"
+        rf"(?:\s+⟨math⟩\s+and\s+⟨math⟩)?{_PAREN}\s+(?P<verb>{_THIRD})\b(?!-)",
         "The plural subject appears to take a singular verb.",
         "Use a plural verb if the noun is the subject.",
     ),
@@ -149,14 +177,15 @@ _PATTERNS = (
         "singular-agreement",
         "correctness",
         rf"\b(?!a\s+number\s+of\b)(?:the|this|our|their|its|each|every|a|an)\s+{_MODIFIERS}{_NOUN}"
-        rf"{_QUALIFIER}{_PAREN}\s+(?P<verb>{_BASE})\b(?!-)",
+        rf"(?:\s+{_HEAD})?{_QUALIFIER}{_PAREN}\s+(?P<verb>{_BASE})\b(?!-)",
         "The singular subject appears to take a plural verb.",
         "Check subject–verb agreement.",
     ),
     (
         "demonstrative-number",
         "correctness",
-        rf"\b(?:(?:these|those)\s+(?:{_NOUN}|analysis)|this\s+{_PLURAL})\s+(?:{_BASE}|{_THIRD})\b",
+        rf"\b(?:(?:(?:these|those)\s+{_NOUN}|this\s+{_PLURAL})\s+(?:{_BASE}|{_THIRD})"
+        rf"|this\s+{_NOUN}\s+{_HEADS}\s+{_CLEAR_BASE})\b",
         "The demonstrative and the following noun appear to disagree in number.",
         "Pair ‘this’ or ‘that’ with a singular noun and ‘these’ or ‘those’ with a plural noun.",
     ),
@@ -294,9 +323,10 @@ _VERBOSE = re.compile(r"\b(?ai:" + "|".join(a.replace(" ", r"\s+") for a in _TIG
 _DEPENDENT = re.compile(
     r"\b(?:of|in|on|from|with|without|for|to|under|above|below|by|between|among|across|"
     r"against|through|within|using|and|or|than|into|as|over|near|around|after|before|"
-    r"about|along|toward|at|during|outside|inside|beyond|like|except|if|whether|unless)\s+$",
+    r"about|along|toward|at|during|outside|inside|beyond|like|except)\s+$",
     re.I,
 )
+_CONDITION = re.compile(r"\b(?:if|whether|unless)\s+$", re.I)
 _RELATIVE = re.compile(r"\b(?:who|whom|which|that)\s+[\w'-]+(?:\s+[\w'-]+){0,3}\s+$", re.I)
 _NEW_CLAUSE = re.compile(
     r"\b(?:is|was|are|were|has|have|does|do)\b[^.!?;]{0,54}\b(?:and|or)\s+$", re.I
@@ -377,15 +407,11 @@ def builtin(block: Block) -> Iterator[Finding]:
     for rule, category, pattern, message, suggestion in _PATTERNS:
         for m in pattern.finditer(text):
             start, end = m.span()
-            if rule == "demonstrative-number" and m[0].split()[-1].lower() in {
-                "results",
-                "changes",
-                "reports",
-                "plots",
-                "increases",
-                "decreases",
-                "uses",
-            }:
+            if (
+                rule == "demonstrative-number"
+                and m[0].split()[-1].lower() in _PLURAL_HEADS
+                and not _OBJECT.match(text, end)
+            ):
                 # E.g. "these test results", where the head is the final noun.
                 continue
             if rule == "repeated-word":
@@ -404,6 +430,9 @@ def builtin(block: Block) -> Iterator[Finding]:
                     _DEPENDENT.search(prefix) and not _NEW_CLAUSE.search(prefix)
                 ) or _RELATIVE.search(prefix):
                     continue
+                # Preserve the irrealis in "if the price were lower".
+                if _CONDITION.search(prefix) and m[0].lower().endswith("were"):
+                    continue
                 if re.search(
                     r"\b(?:require|request|recommend|suggest|insist)\w*\s+that\s+$",
                     prefix,
@@ -414,8 +443,16 @@ def builtin(block: Block) -> Iterator[Finding]:
                     if (
                         rule == "singular-agreement"
                         and m["verb"].lower() in _NOUN_OR_VERB
-                        and _COMPOUND_TAIL.match(text, end)
+                        and (_COMPOUND_TAIL.match(text, end) or _OBJECT_PREFIX.search(prefix))
                     ):
+                        continue
+                    if (
+                        rule == "plural-agreement"
+                        and m["compound"]
+                        and m["verb"].lower() in _PLURAL_HEADS
+                        and not _OBJECT.match(text, end)
+                    ):
+                        # "The table lists changes" can end in a plural object.
                         continue
                     # The verb can follow several lines of notation or qualifiers.
                     start = m.start("verb")
