@@ -38,7 +38,13 @@ before.tex:5  warning [reference-agreement] Check agreement with the numbered su
   → shows
 ```
 
-`check` accepts multiple paths or a single `-` for UTF-8 plain text on standard input. `python -m ieee_enago_check` works wherever the package is installed.
+`check` accepts multiple paths or a single `-` for UTF-8 plain text on standard input. `python -m ieee_enago_check` works wherever the package is installed. To compare drafts with the same entry filename, run
+
+```sh
+ieee-enago-check check first/main.tex second/main.tex --engine builtin --json
+```
+
+The document labels distinguish the two projects. Each finding names its source relative to that project's root. A filename that starts with a dash can follow `--`.
 
 | Option | Effect |
 | --- | --- |
@@ -85,11 +91,11 @@ JSON distinguishes `offline_estimate`, `saved_report` and `unchanged_pair`. Keep
 
 The categories are correctness, readability, conciseness, formal tone and inclusive language. For each category the local score is `max(0, 100 − ceil(1000 × warnings / extracted words))`. A single flag can therefore weigh heavily on a short excerpt. The overall estimate rounds 50% correctness, 25% readability and 25% conciseness to the nearest integer, with ties to even. A warning in any of the five categories limits the estimate to 99. Style warnings affect the exit code separately. Advisory suggestions never change the score.
 
-The rules catch selected patterns, such as repeated function words, subject–verb disagreement with numbered figures, inconsistent ranges and missing spaces before units. They cannot establish scientific correctness, novelty or journal compliance.
+The rules catch selected patterns, such as repeated words, subject–verb disagreement with numbered figures, inconsistent ranges and missing spaces before units. For example, `$3.2$mV` triggers a spacing warning and `$3.2$~mV` clears it. Review each finding in context. A clean result cannot establish scientific correctness, novelty or journal compliance.
 
 ## Extraction limits
 
-- Prefer LaTeX sources for equations and multi-column papers. The reader uses a static subset of LaTeX. It replaces mathematics and citation numbers with placeholders and skips graphics, tables of values, footnotes and bibliographies. It does not expand macros, execute conditionals or evaluate package code. An unread or hidden literal file input prevents scoring. Only local literal TeX paths beneath the root directory are permitted.
+- Prefer LaTeX sources for equations and multi-column papers. The reader uses a static subset of LaTeX. It replaces mathematics, citations and cross-references with placeholders that contribute no words to the estimate. Literal numbers still count. It checks captions and skips graphics, table cells, author metadata, footnotes and bibliographies. It does not expand macros, execute conditionals or evaluate package code. An unread or hidden literal file input prevents scoring. Only local literal TeX paths beneath the root directory are permitted.
 - Plain text and lightweight Markdown are supported. The PDF reader depends on an existing text layer. Column order and equations can be distorted during PDF extraction. Check extraction warnings. The optional document reader also accepts plain DOCX input without running Office.
 - Support for a report is layout-dependent. Ambiguous, missing and duplicated score fields are rejected. For a new format, contribute a short fictional example with the same layout.
 

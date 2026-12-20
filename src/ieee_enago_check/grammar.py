@@ -21,6 +21,8 @@ _TYPOS = {
     "teh": "the",
     "recieve": "receive",
     "recieved": "received",
+    "reciever": "receiver",
+    "recievers": "receivers",
     "occured": "occurred",
     "seperate": "separate",
     "seperately": "separately",
@@ -46,8 +48,27 @@ _TYPOS = {
     "temperture": "temperature",
     "accurracy": "accuracy",
     "measurment": "measurement",
+    "geometirc": "geometric",
 }
 _SPELL = re.compile(r"\b(?ai:" + "|".join(_TYPOS) + r")\b")
+_UNIT_PREFIX = re.compile(r"(?:\d|⟨math⟩)\s+$")
+_SYMBOL = re.compile(r"(?:[mµμnpkMG]?[smAVW]|dB(?:m|sm)?|Np|[kMG]?Hz|Ω)\b")
+
+
+def _notation(text: str, first: int, last: int) -> bool:
+    """Avoid editing an ordinal suffix, panel key, or a measured unit as English."""
+    problem = text[first:last]
+    if problem in {"st", "nd", "rd", "th"} and text[:first].endswith("⟨math⟩"):
+        return True
+    if first and len(problem) == 1 and text[first - 1 : last + 1] == f"({problem})":
+        return True
+    if _UNIT_PREFIX.search(text[max(0, first - 32) : first]):
+        symbol = _SYMBOL.match(text, first)
+        if symbol and (
+            last <= symbol.end() or text[symbol.end() : last] in {".", " on", " in"}
+        ):
+            return True
+    return False
 
 
 def spelling(text: str, dictionary: set[str]) -> Iterator[Finding]:
@@ -88,7 +109,9 @@ class OfflineGrammar:
         if self.backend is None or block.kind in {"table", "keywords"}:
             return
         # Do not lint placeholders or turn an equation into a missing word.
-        text = masked(block.text)
+        # The reader pads display equations with newlines for source mapping.
+        # Harper interprets them as paragraph breaks even after a comma.
+        text = masked(block.text).replace("\n", " ")
         for lint in self.backend.lint(text, language=self.language, dedup=False):
             first, last = lint.span.start, lint.span.end
             problem = text[first:last]
@@ -98,6 +121,7 @@ class OfflineGrammar:
                 or "⟨" in problem
                 or "⟩" in problem
                 or lint.lint_kind == "Formatting"
+                or _notation(text, first, last)
             ):
                 continue
             if lint.lint_kind in {"Typo", "Spelling", "Capitalization"} and (

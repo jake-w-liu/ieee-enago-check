@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 from . import __version__
@@ -49,8 +50,14 @@ def _analysis_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        # Usage errors use the same JSON and exit-code contract as input errors.
+        raise InputError(message)
+
+
+def parser(*, check_only: bool = False) -> argparse.ArgumentParser:
+    p = _Parser(
         prog="ieee-enago-check",
         description="Offline manuscript preflight. Local estimates are independent of IEEE and Enago.",
     )
@@ -73,6 +80,9 @@ def parser() -> argparse.ArgumentParser:
         help="Exit 1 on warnings (default), any finding including advice, or neither.",
     )
     _analysis_options(check)
+    if check_only:
+        check.set_defaults(command="check")
+        return check
     report = sub.add_parser(
         "report", help="Read a saved five-category language report offline."
     )
@@ -159,6 +169,25 @@ def _check_one(path: Path, grammar: OfflineGrammar, ignored: set[str]) -> dict:
     return analyze(extract(path), path, grammar, ignored)
 
 
+def _label_projects(paths: list[Path], results: list[dict]) -> None:
+    """Disambiguate repeated basenames while keeping source paths project-relative."""
+    groups = defaultdict(list)
+    for index, item in enumerate(results):
+        groups[item["document"]].append(index)
+    for name, indices in groups.items():
+        if len(indices) < 2:
+            continue
+        parts = [paths[i].absolute().parts[1:] for i in indices]
+        for depth in range(2, max(map(len, parts)) + 1):
+            labels = ["/".join(p[-depth:]) for p in parts]
+            if len(set(labels)) == len(labels):
+                break
+        else:
+            labels = [f"{name} [input {i + 1}]" for i in indices]
+        for i, label in zip(indices, labels, strict=True):
+            results[i]["document"] = label
+
+
 def _run(args: argparse.Namespace) -> tuple[dict, str, int]:
     if args.command == "report":
         r = read_report(args.report)
@@ -184,6 +213,7 @@ def _run(args: argparse.Namespace) -> tuple[dict, str, int]:
         if sum(str(f) == "-" for f in args.documents) > 1:
             raise InputError("Read stdin only once.")
         results = [_check_one(f, grammar, omit) for f in args.documents]
+        _label_projects(args.documents, results)
         flagged = any(
             f["severity"] != "info" or args.fail_on == "info"
             for r in results
@@ -244,11 +274,16 @@ def _print(text: str, *, error: bool = False) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
     try:
+        # Intermixed option parsing is supported on a single subcommand only.
+        if argv[:1] == ["check"] and "--" not in argv:
+            args = parser(check_only=True).parse_intermixed_args(argv[1:])
+        else:
+            args = parser().parse_args(argv)
         data, summary, code = _run(args)
     except (InputError, OSError, UnicodeError, json.JSONDecodeError) as exc:
-        if args.json:
+        if "--json" in argv:
             print(json.dumps({"schema_version": 1, "error": str(exc)}, ensure_ascii=True))
         else:
             _print(f"ieee-enago-check: {exc}", error=True)

@@ -41,6 +41,16 @@ def word_count(text: str) -> int:
     return len(_WORD.findall(prose_text(text)))
 
 
+def counted_text(block: Block) -> str:
+    """Remove artificial reference numbers without shifting diagnostic offsets."""
+    if not block.reference_spans:
+        return block.text
+    chars = list(block.text)
+    for start, end in block.reference_spans:
+        chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
+
 def sentences(text: str) -> Iterator[tuple[int, int]]:
     start = 0
     for match in _BOUNDARY.finditer(text):
@@ -54,38 +64,92 @@ def sentences(text: str) -> Iterator[tuple[int, int]]:
         yield start, len(text)
 
 
-_NOUN = (
-    r"(?:result|method|curve|value|finding|measurement|sample|experiment|estimate|"
-    r"calculation|parameter|observation|equation|model|system|test|field|solution|"
-    r"prediction|study|algorithm|technique|approach|figure|signal|device|sensor|"
-    r"antenna|coefficient|simulation|design|dataset|error|variable|function)"
+_NOUNS = (
+    "result method curve value finding measurement sample experiment estimate calculation "
+    "parameter observation equation model system test field solution prediction study "
+    "algorithm technique approach figure signal device sensor antenna coefficient simulation "
+    "design dataset error variable function condition panel line cut case wave power path "
+    "family sum width length increment term quantity component point frequency limit "
+    "rate difference amplitude direction surface range angle reading table analysis "
+    "count number input output filter receiver source tube slot"
+).split()
+
+
+def _inflect(word: str) -> str:
+    if word.endswith(("s", "ch", "sh", "x")):
+        return word + "es"
+    if word.endswith("y") and word[-2] not in "aeiou":
+        return word[:-1] + "ies"
+    return word + "s"
+
+
+def _either(words) -> str:
+    return "(?:" + "|".join(words) + ")"
+
+
+_NOUN = _either(_NOUNS)
+_PLURAL = _either("analyses" if n == "analysis" else _inflect(n) for n in _NOUNS)
+VERBS = {
+    w: _inflect(w)
+    for w in (
+        "show suggest indicate agree demonstrate require provide yield give describe "
+        "define illustrate contain use list report present summarize compare plot "
+        "display predict represent correspond include reduce improve lead result affect "
+        "allow cause produce increase decrease reach collapse conceal widen follow "
+        "travel vanish cross stay underestimate overestimate differ vary approach depend "
+        "remain converge satisfy change hold appear exceed cover match imply explain "
+        "pass become"
+    ).split()
+}
+VERBS.update(are="is", were="was", have="has", do="does")
+_BASE = _either(VERBS)
+_THIRD = _either(VERBS.values())
+_MODAL_ERRORS = _either(["been", "being", *(v for v in VERBS.values() if v != "was")])
+_MODIFIERS = (
+    r"(?:(?:(?:[a-z]+-)+[a-z]+|first|second|third|initial|final|local|global|"
+    r"numerical|experimental|proposed|calculated|measured|recorded|estimated|observed|predicted|"
+    r"corresponding|creeping|incident|reflected|scattered|launch|ray|plane|"
+    r"total|average|mean|peak|relative|absolute|maximum|minimum|same|new)\s+){0,2}"
 )
-_PLURAL = rf"(?:{_NOUN}s|studies|analyses|approaches)"
-_BASE = r"(?:are|were|have|do|show|suggest|indicate|agree|demonstrate|require|provide|yield)"
-_THIRD = (
-    r"(?:is|was|has|does|shows|suggests|indicates|agrees|demonstrates|requires|provides|yields)"
+_QUALIFIER = rf"(?:\s+of\s+(?:the|their|our|its|these|those|this|that)\s+{_MODIFIERS}(?:{_NOUN}|{_PLURAL}))?"
+# In "the signal change is small", "change" is a noun, not a predicate.
+_NOUN_OR_VERB = set(
+    "change increase decrease result list report plot lead cross stay use "
+    "approach reach collapse match cover display yield cause hold pass".split()
 )
+_COMPOUND_TAIL = re.compile(
+    rf"\s+(?:{_THIRD}|can|could|may|might|must|will|would|should|"
+    r"of|in|for|at|due|between|from|after|before|under|as|and|or)\b",
+    re.I,
+)
+_PAREN = r"(?:\s+\([a-z -]{1,32}\))?"
+_UNITS = r"(?:[GMk]?Hz|dB(?:m|sm)?|[mkµμn]?[AVW]|mm|cm|km|nm|ms|ns|µm|μm|ps|Ω|kΩ)"
+_MATH_UNIT = re.compile(_UNITS + r"\b")
+_UNIT_MESSAGE = "Separate a numerical value from its unit in running text."
+_UNIT_FIX = "Insert a nonbreaking space before the unit."
 
 # Rule names are stable for CLI suppressions. Suggestions require author review.
 _PATTERNS = (
     (
         "repeated-word",
         "correctness",
-        r"\b(the|a|an|this|these|their|in|under|with|from|on|and|or|of|to|we|for|is|are|were|at|by|as)\s+\1\b",
-        "A function word appears twice in succession.",
+        r"(?<![\w-])([a-z]{3,}|a|an|in|on|or|of|to|we|is|at|by|as|if|it|be|so)(?:\s+\1\b(?!-))+",
+        "A word appears twice in succession.",
         "Keep a single occurrence.",
     ),
     (
         "plural-agreement",
         "correctness",
-        rf"\b(?:these|those|both|the|our)\s+{_PLURAL}\s+{_THIRD}\b(?!-)",
+        rf"(?:\b(?:these|those|both|the|our|their|its)\s+{_MODIFIERS}|^|(?<=[.?!])\s+)"
+        rf"{_PLURAL}{_QUALIFIER}(?:\s+⟨math⟩\s+and\s+⟨math⟩)?{_PAREN}\s+(?P<verb>{_THIRD})\b(?!-)",
         "The plural subject appears to take a singular verb.",
         "Use a plural verb if the noun is the subject.",
     ),
     (
         "singular-agreement",
         "correctness",
-        rf"\b(?:the|this|our|each|every|a|an)\s+(?:{_NOUN}|analysis)\s+{_BASE}\b(?!-)",
+        rf"\b(?!a\s+number\s+of\b)(?:the|this|our|their|its|each|every|a|an)\s+{_MODIFIERS}{_NOUN}"
+        rf"{_QUALIFIER}{_PAREN}\s+(?P<verb>{_BASE})\b(?!-)",
         "The singular subject appears to take a plural verb.",
         "Check subject–verb agreement.",
     ),
@@ -106,7 +170,7 @@ _PATTERNS = (
     (
         "modal-verb",
         "correctness",
-        r"\b(?:can|could|should|must|will|would|may|might)\s+(?:be(?:en|ing)|has|does|shows|improves|leads|reduces|results|affects|gives|allows)\b",
+        rf"\b(?:can|could|should|must|will|would|may|might)\s+{_MODAL_ERRORS}\b(?!-)",
         "A modal normally takes a base-form verb.",
         "Use the base form after the modal.",
     ),
@@ -176,9 +240,9 @@ _PATTERNS = (
     (
         "unit-usage",
         STYLE,
-        r"(?<![\w.])\d+(?:\.\d+)?(?:GHz|MHz|kHz|Hz|dBm?|[mkµμn]?[AVW]|mm|cm|km|nm|ms|ns|µm|μm|ps|Ω|kΩ)\b",
-        "Separate a numerical value from its unit in running text.",
-        "Insert a nonbreaking space before the unit.",
+        rf"(?<![\w.])\d+(?:\.\d+)?{_UNITS}\b",
+        _UNIT_MESSAGE,
+        _UNIT_FIX,
     ),
     (
         "figure-reference",
@@ -209,6 +273,7 @@ _TIGHTEN = {
     "in spite of the fact that": "although",
     "in close proximity to": "near",
     "has the ability to": "can",
+    "have the ability to": "can",
     "is capable of being": "can be",
     "it is worth noting that": "State the observation directly.",
     "it should be noted that": "State the observation directly.",
@@ -233,6 +298,10 @@ _DEPENDENT = re.compile(
     re.I,
 )
 _RELATIVE = re.compile(r"\b(?:who|whom|which|that)\s+[\w'-]+(?:\s+[\w'-]+){0,3}\s+$", re.I)
+_NEW_CLAUSE = re.compile(
+    r"\b(?:is|was|are|were|has|have|does|do)\b[^.!?;]{0,54}\b(?:and|or)\s+$", re.I
+)
+_NOUN_MODAL = re.compile(r"\b(?:the|an?|that|this|our|my|its|his|her|their)\s+$", re.I)
 _LABEL = re.compile(
     r"(?:\d|\b(?:method|panel|matrix|input|output|table|figure|case|model|section|appendix|"
     r"region|sample|test|device|signal|curve|group|set|point|source|antenna|class|port|type|"
@@ -307,9 +376,33 @@ def builtin(block: Block) -> Iterator[Finding]:
     text = masked(block.text)
     for rule, category, pattern, message, suggestion in _PATTERNS:
         for m in pattern.finditer(text):
+            start, end = m.span()
+            if rule == "demonstrative-number" and m[0].split()[-1].lower() in {
+                "results",
+                "changes",
+                "reports",
+                "plots",
+                "increases",
+                "decreases",
+                "uses",
+            }:
+                # E.g. "these test results", where the head is the final noun.
+                continue
+            if rule == "repeated-word":
+                # Valid complementizers, past perfect, emphasis and proper names.
+                if (
+                    m[1].lower() in {"that", "had", "very", "really", "more", "far"}
+                    or (len(m[1]) > 2 and m[1].isupper())
+                    # A long run of the same token is not a single accidental duplication.
+                    or len(m[0].split()) > 3
+                    or (m[1].istitle() and m[0].endswith(m[1]))
+                ):
+                    continue
             if rule in {"singular-agreement", "plural-agreement", "agreement-each"}:
                 prefix = text[max(0, m.start() - 72) : m.start()]
-                if _DEPENDENT.search(prefix) or _RELATIVE.search(prefix):
+                if (
+                    _DEPENDENT.search(prefix) and not _NEW_CLAUSE.search(prefix)
+                ) or _RELATIVE.search(prefix):
                     continue
                 if re.search(
                     r"\b(?:require|request|recommend|suggest|insist)\w*\s+that\s+$",
@@ -317,8 +410,20 @@ def builtin(block: Block) -> Iterator[Finding]:
                     re.I,
                 ):
                     continue
-            if rule == "modal-verb" and m[0].startswith("May "):
-                continue
+                if rule != "agreement-each":
+                    if (
+                        rule == "singular-agreement"
+                        and m["verb"].lower() in _NOUN_OR_VERB
+                        and _COMPOUND_TAIL.match(text, end)
+                    ):
+                        continue
+                    # The verb can follow several lines of notation or qualifiers.
+                    start = m.start("verb")
+            if rule == "modal-verb":
+                if m[0].split()[0] == "May" or _NOUN_MODAL.search(
+                    text[max(0, start - 20) : start]
+                ):
+                    continue
             if rule == "range-preposition":
                 # "From 2–3 dB to 4–5 dB" compares two intervals.
                 connector = "to" if m[0].lower().startswith("from") else "and"
@@ -332,7 +437,12 @@ def builtin(block: Block) -> Iterator[Finding]:
             if rule == "unit-usage" and re.fullmatch(r"\d+[AVW]", m[0]):
                 if _NUMBERED_LABEL.search(text[max(0, m.start() - 72) : m.start()]):
                     continue
-            yield Finding(rule, category, *m.span(), message, suggestion)
+            yield Finding(rule, category, start, end, message, suggestion)
+    for start, end in block.numeric_math:
+        if (unit := _MATH_UNIT.match(text, end)) and not _NUMBERED_LABEL.search(
+            text[max(0, start - 72) : start]
+        ):
+            yield Finding("unit-usage", STYLE, start, unit.end(), _UNIT_MESSAGE, _UNIT_FIX)
     for m in _VERBOSE.finditer(text):
         yield Finding(
             "wordy-phrase",
@@ -342,6 +452,14 @@ def builtin(block: Block) -> Iterator[Finding]:
             _TIGHTEN[" ".join(m[0].lower().split())],
         )
     for m in _ARTICLE.finditer(text):
+        if m[1] == "A" and (
+            re.match(r"(?:and|or)\s+[B-Z]\b", text[m.start(2) :])
+            or (
+                m[2] in {"and", "or"}
+                and re.search(r"\b(?:by|as|denote|label)\s+$", text[: m.start()])
+            )
+        ):
+            continue
         if m[1] == "A" and _LABEL.search(text[max(0, m.start() - 32) : m.start()]):
             continue
         vowel = _starts_with_vowel_sound(m[2])
@@ -364,9 +482,10 @@ def builtin(block: Block) -> Iterator[Finding]:
             "Check whether emphasis is appropriate here.",
             "Use a period for a neutral statement.",
         )
+    counted = counted_text(block)
     for start, end in sentences(text):
         sentence = text[start:end]
-        count = word_count(sentence)
+        count = word_count(counted[start:end])
         if count >= 46 or (count >= 36 and sentence.count(",") >= 5):
             lead = start + len(sentence) - len(sentence.lstrip())
             yield Finding(
@@ -380,13 +499,14 @@ def builtin(block: Block) -> Iterator[Finding]:
     # A native equation may disappear from a language checker's text layer.
     # This is a compatibility hint, never an assertion of grammatical error.
     for m in re.finditer(
-        r"\b(?:use|uses|using|replace|replaces)\s+⟨math⟩\s+(?:in place of|instead of|with)\b|(?:^|[.?!]\s+)(?:Here|Then)\s+⟨math⟩\s+(?:denotes|is|gives)\b",
+        r"\b(?:use|uses|using|replace|replaces)\s+⟨math⟩\s+(?:in place of|instead of|with)\b"
+        r"|(?:^|[.?!]\s+)((?:Here|Then)\s+⟨math⟩\s+(?:denotes|is|gives)\b)",
         text,
     ):
         yield Finding(
             "math-as-argument",
             "readability",
-            *m.span(),
+            *m.span(1 if m[1] else 0),
             "A text-only reading loses the equation that supplies a subject or object.",
             "Give the quantity a short descriptive name beside its symbol.",
             "info",

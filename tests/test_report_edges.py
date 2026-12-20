@@ -40,6 +40,30 @@ class ReportEdges(unittest.TestCase):
         saved = parse_report(report(count="1,234"))
         self.assertEqual(saved["categories"]["correctness"]["errors"], 1234)
 
+    def test_extra_score_rows_before_or_after_the_table(self):
+        for extra in (
+            "Global score: 31",
+            "Global score: 31 / 100",
+            "8 errors",
+            "Correctness 90",
+        ):
+            for text in (
+                extra + "\n" + report(),
+                report().replace("Global score:", extra + "\nGlobal score:"),
+                report() + "\n" + extra,
+            ):
+                with self.subTest(extra=extra, text=text), self.assertRaises(InputError):
+                    parse_report(text)
+
+    def test_metadata_can_contain_terms_in_the_scoring_vocabulary(self):
+        saved = parse_report(
+            report()
+            .replace("sample.txt", "Correctness 21.txt")
+            .replace("Example", "Readability Quarterly")
+        )
+        self.assertEqual(saved["document"], "Correctness 21.txt")
+        self.assertEqual(saved["journal"], "Readability Quarterly")
+
     def test_ambiguous_score_or_scale(self):
         for tail in (
             "62 / 100",

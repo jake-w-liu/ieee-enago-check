@@ -34,13 +34,23 @@ def parse_report(text: str) -> dict:
     title = _single(r"^[ \t]*File[ \t]*:?[ \t]+(.+)$", text, "file name")
     journal = _single(r"^Journal *:? +(.+)$", raw, "journal")
     date = _single(r"^Checked on *:? +(.+)$", raw, "check date")
-    data = re.split(r"^Checked on *:? +.+$", raw, maxsplit=1, flags=re.I | re.M)[1]
+    metadata, data = re.split(r"^Checked on *:? +.+$", raw, maxsplit=1, flags=re.I | re.M)
+    # Metadata may itself contain category names. Do not discard any other
+    # pre-date lines, which could conceal conflicting fields from a second table.
+    if not re.fullmatch(
+        r"Language check report\nFile *:? +[^\n]+\nJournal *:? +[^\n]+\n", metadata, re.I
+    ):
+        raise InputError("Unexpected content in the report header.")
+    if len(re.findall(r"\bGlobal score\s*:", data, re.I)) != 1:
+        raise InputError("Expected one global score field in the report.")
     total = r"\bGlobal score\s*:\s*(\S+)(?= *(?:$|(?:" + "|".join(_LABELS.values()) + r")\b))"
     overall = _score(_single(total, data, "global score"))
     data = re.sub(total, "", data, flags=re.I | re.M)
     labels = list(re.finditer(r"\b(?:" + "|".join(_LABELS.values()) + r")\b", data, re.I))
     if [m[0].lower() for m in labels] != list(_LABELS.values()):
         raise InputError("The five score headings are missing, repeated, or out of order.")
+    if re.search(r"\b[0-9][0-9,]*\s+errors?\b", data[: labels[0].start()], re.I):
+        raise InputError("Unexpected error count before the score headings.")
     categories = {}
     for index, (name, label) in enumerate(zip(CATEGORIES, labels, strict=True)):
         end = labels[index + 1].start() if index + 1 < len(labels) else len(data)

@@ -7,24 +7,18 @@ from collections.abc import Iterator
 from fractions import Fraction
 
 from .model import Block, Finding
-from .rules import masked, sentences
+from .rules import VERBS, masked, sentences
 
 # Require a numbered subject at the start of a sentence. In "The difference
 # between Tables 2 and 3 is small", the subject is the difference.
-_INDEX = r"(?:\d+[a-z]?(?:\([a-z]\))?|\(\d+[a-z]?\)|[IVX]+)"
-_ONE = rf"(?:Fig\.|Figure|Table|Eq\.|Equation|Section)\s+{_INDEX}"
-_MANY = rf"(?:Figs\.|Figures|Tables|Eqs\.|Equations|Sections)\s+{_INDEX}(?:\s+and\s+|\s*[–-]\s*){_INDEX}"
+_INDEX = r"(?:\d+[a-z]?(?:\([a-z]\))?|\((?:\d+[a-z]?|[a-z])\)|[IVX]+)"
+_ONE = rf"(?:Fig\.|Figure|Table|Eq\.|Equation|Section|Panel|Line)\s+{_INDEX}"
+_MANY = rf"(?:Figs\.|Figures|Tables|Eqs\.|Equations|Sections|Panels|Lines)\s+{_INDEX}(?:\s+and\s+|\s*[–-]\s*){_INDEX}"
 _REFERENCE = re.compile(rf"(?:(?P<single>{_ONE})|{_MANY})\s+(?P<verb>[a-z]+)\b(?!-)")
-_VERBS = {
-    **{w: w + "s" for w in "give show describe define provide illustrate contain".split()},
-    "are": "is",
-    "were": "was",
-    "have": "has",
-}
-_REVERSE = {v: k for k, v in _VERBS.items()}
+_REVERSE = {v: k for k, v in VERBS.items()}
 _RANGE = re.compile(
     r"\b(?:range[sd]?|ranging|vary|varies|varied|varying)\s+"
-    r"(between\s+⟨math⟩\s+to\s+⟨math⟩)(?=[.,;)]|$)",
+    r"(between\s+⟨math⟩\s+to\s+⟨math⟩)(?=[\s.,;:)]|$)",
     re.I,
 )
 _CONTRAST = re.compile(r"(?<=[\w⟩)])\s+(whereas)\s+(?:the|an?|this|these|we|they|it|our)\b")
@@ -85,7 +79,7 @@ def technical(block: Block) -> Iterator[Finding]:
         offset = right - len(sentence)
         reference = _REFERENCE.match(sentence)
         if reference:
-            forms = _VERBS if reference["single"] else _REVERSE
+            forms = VERBS if reference["single"] else _REVERSE
             if verb := forms.get(reference["verb"]):
                 start, end = reference.span("verb")
                 yield Finding(

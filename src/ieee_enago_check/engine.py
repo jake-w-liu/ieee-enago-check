@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__
 from .grammar import OfflineGrammar, spelling
 from .model import CATEGORIES, STYLE, Block, Document, Finding, InputError
-from .rules import builtin, prose_text, word_count
+from .rules import builtin, counted_text, prose_text, word_count
 from .technical import technical
 
 WEIGHTS = {"correctness": 0.50, "readability": 0.25, "conciseness": 0.25}
@@ -99,7 +99,7 @@ def analyze(
     info_seen = set()
     for i, block in enumerate(document.blocks, 1):
         text = block.text
-        words += word_count(text)
+        words += word_count(counted_text(block))
         if (
             not prose
             and block.kind not in {"table", "heading", "keywords", "title"}
@@ -110,7 +110,12 @@ def analyze(
         for extra in grammar.suggestions(block):
             # One phrase can trigger several Harper rules. Preserve the
             # deterministic diagnosis and avoid duplicate suggestions.
-            if any(r.start < extra.end and extra.start < r.end for r in candidates):
+            if any(
+                (r.rule != "long-sentence" or extra.category == "readability")
+                and r.start < extra.end
+                and extra.start < r.end
+                for r in candidates
+            ):
                 continue
             signature = (extra.rule, text[extra.start : extra.end].casefold(), extra.message)
             if signature in info_seen:

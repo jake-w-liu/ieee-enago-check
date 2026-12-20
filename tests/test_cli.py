@@ -71,6 +71,63 @@ class Command(unittest.TestCase):
             return payload
         return err.getvalue() if result == 2 else out.getvalue()
 
+    def test_mixed_path_and_option_order_and_json_errors(self):
+        other = self.write("other file.tex", "A second experiment uses the sensor.")
+        data = self.invoke("check", self.source, "--engine", "builtin", other)
+        self.assertEqual(
+            [r["document"] for r in data["results"]], [self.source.name, other.name]
+        )
+        self.invoke("check", self.source, "--engine", "missing", code=2)
+        self.invoke("check", self.source, "--unknown", code=2)
+        self.invoke("report", code=2)
+
+    def test_misplaced_scores_do_not_verify_as_a_match(self):
+        for extra in ("Global score: 66", "Correctness 51\n3 errors", "7 errors"):
+            self.report.write_text(
+                synthetic().replace("Checked on", extra + "\nChecked on"), encoding="utf-8"
+            )
+            with self.subTest(extra=extra):
+                self.invoke("report", self.report, code=2)
+                self.invoke(
+                    "compare", self.source, self.report, "--record", self.record, code=2
+                )
+                self.assertFalse(self.record.exists())
+
+    def test_same_name_batch_keeps_sources_relative_and_labels_distinct(self):
+        paths = [self.folder / project / "src" / "main.tex" for project in ("first", "second")]
+        for path in paths:
+            path.parent.mkdir(parents=True)
+            path.write_text("The response is small.", encoding="utf-8")
+        results = self.invoke("check", *paths)["results"]
+        labels = [entry["document"] for entry in results]
+        self.assertEqual(labels, ["first/src/main.tex", "second/src/main.tex"])
+        text = self.invoke("check", *paths, json_out=False)
+        for label, result in zip(labels, results, strict=True):
+            self.assertIn(label, text)
+            self.assertEqual(result["sources"][0]["file"], "main.tex")
+        self.assertNotIn(str(self.folder), text)
+
+    def test_literal_option_like_filename(self):
+        self.write("-sample.tex", "The sample is cold.")
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "ieee_enago_check",
+                "check",
+                "--engine",
+                "builtin",
+                "--json",
+                "--",
+                "-sample.tex",
+            ],
+            cwd=self.folder,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["results"][0]["document"], "-sample.tex")
+
     def test_roles_and_offline(self):
         with (
             patch("socket.socket.connect", side_effect=AssertionError("unexpected network")),

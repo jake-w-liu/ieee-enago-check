@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 from .model import Block, Document, InputError
@@ -14,6 +15,24 @@ _TOKEN = re.compile(
     re.S,
 )
 _MATH = "⟨math⟩"
+_NUMBER = re.compile(r"\s*[+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+\-]?\d+)?\s*")
+_ACCENTS = {
+    "`": "\u0300",
+    "'": "\u0301",
+    "^": "\u0302",
+    "~": "\u0303",
+    "=": "\u0304",
+    "u": "\u0306",
+    ".": "\u0307",
+    '"': "\u0308",
+    "r": "\u030a",
+    "H": "\u030b",
+    "v": "\u030c",
+    "d": "\u0323",
+    "c": "\u0327",
+    "k": "\u0328",
+    "b": "\u0331",
+}
 _INPUTS = {"input", "include", "subfile"}
 _DISPLAY_END = re.compile(
     r"([.,;:!?])(?:\s|\\(?:end|label|tag\*?)\s*\{[^{}]*\}|\\(?:nonumber|notag)\b|\\\\)*\Z"
@@ -49,6 +68,8 @@ _DEFINITIONS = set(
     "newcommand renewcommand providecommand DeclareRobustCommand def gdef".split()
 )
 _PREAMBLE = {
+    "author",
+    "thanks",
     "title",
     "IEEEtitleabstractindextext",
     "begin",
@@ -158,6 +179,29 @@ class _Cursor:
         while self.group("[") is not None:
             pass
 
+    def accent(self, cmd: str) -> str | None:
+        """Consume one TeX letter, leaving any unbraced word tail in the cursor."""
+        old = self.i
+        group = self.group()
+        if group is not None:
+            base = "".join(t for t, _ in group)
+        else:
+            while self.peek().isspace():
+                self.next()
+            if not self.peek():
+                self.i = old
+                return None
+            token, line = self.next()
+            base = token if token.startswith("\\") else token[0]
+        base = {r"\i": "i", r"\j": "j"}.get(base, base)
+        if len(base) != 1 or not base.isalpha():
+            self.i = old
+            return None
+        if group is None and not token.startswith("\\") and len(token) > 1:
+            self.i -= 1
+            self.tokens[self.i] = (token[1:], line)
+        return unicodedata.normalize("NFC", base + _ACCENTS[cmd])
+
     def until(self, end: str, env: str = "") -> str:
         start = self.i
         depth = 1
@@ -257,7 +301,6 @@ class _Reader:
         kind: str,
         *,
         preamble: bool = False,
-        origin: int = 0,
         depth: int = 0,
     ) -> None:
         if depth > 40:
@@ -265,14 +308,34 @@ class _Reader:
         cursor = _Cursor(tokens)
         source = self.stack[-1].relative_to(self.root).as_posix()
         parts: list[str] = []
-        start = mapped_line = origin
+        markers: dict[int, str] = {}
+        start = mapped_line = 0
 
         def flush() -> None:
             nonlocal start
-            text = "".join(parts).strip()
+            text = "".join(parts).rstrip()
             if text and text.replace(_MATH, "").strip(" .,;:!?"):
-                self.doc.blocks.append(Block(text, source, start, kind))
+                refs, numbers = [], []
+                if markers:
+                    # Line padding is finalized by emit(), so measure spans here.
+                    pos = 0
+                    for index, part in enumerate(parts):
+                        if index in markers:
+                            spans = refs if markers[index] == "ref" else numbers
+                            spans.append((pos, pos + len(part)))
+                        pos += len(part)
+                self.doc.blocks.append(
+                    Block(
+                        text,
+                        source,
+                        start,
+                        kind,
+                        reference_spans=tuple(refs),
+                        numeric_math=tuple(numbers),
+                    )
+                )
             parts.clear()
+            markers.clear()
             start = 0
 
         def emit(text: str) -> None:
@@ -303,6 +366,8 @@ class _Reader:
                 if not cursor.peek().startswith((".", ",", ";", ":", "!", "?")):
                     emit(" ")
             else:
+                if _NUMBER.fullmatch(content):
+                    markers[len(parts)] = "number"
                 emit(_MATH)
 
         while cursor.peek():
@@ -368,7 +433,7 @@ class _Reader:
                     self.warn("Reading stopped at the bibliography heading.")
                     break
                 else:
-                    self.parse(group, _BLOCKS[cmd], origin=line, depth=depth + 1)
+                    self.parse(group, _BLOCKS[cmd], depth=depth + 1)
             elif cmd in _INPUTS:
                 self.unread_directives -= 1
                 flush()
@@ -376,6 +441,7 @@ class _Reader:
             elif cmd in _REFERENCES:
                 cursor.options()
                 cursor.arg()
+                markers[len(parts)] = "ref"
                 emit("[1]" if "cite" in cmd else "1")
                 self.warn("Citation and reference numbers are placeholders.")
             elif cmd in _BREAKS:
@@ -406,7 +472,9 @@ class _Reader:
             elif cmd.startswith("verb"):
                 self.warn("Skipped inline code.")
             elif cmd in _DROP:
-                if cmd == "includegraphics":
+                if cmd in ("author", "thanks"):
+                    self.warn("Skipped author metadata and author notes.")
+                elif cmd == "includegraphics":
                     self.warn("Skipped graphics.")
                 elif cmd in ("bibliography", "printbibliography"):
                     self.warn("Skipped bibliography.")
@@ -415,6 +483,11 @@ class _Reader:
                     cursor.group()
                 if cmd == "scalebox":
                     cursor.options()
+            elif cmd in _ACCENTS:
+                if value := cursor.accent(cmd):
+                    emit(value)
+                else:
+                    self.warn(f"Unresolved accent \\{cmd} at {source}:{line}.")
             elif cmd in _LITERAL:
                 emit(_LITERAL[cmd])
                 if cmd == "\\":

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- Count prose without artificial citation and cross-reference numbers. Preserve common TeX accents and locate the first word of multiline captions, titles and headings.
+- Check spacing after numeric inline math, ranges with symbolic endpoints, repeated words, subject agreement and verbs after modals.
+- Keep local spelling advice inside long sentences. Reduce spurious suggestions on display continuations, panel letters, units and ordinal suffixes.
+- Reject misplaced or conflicting report scores, including fields before the check date.
+- Distinguish same-named projects in a batch, allow options between input paths, and return JSON for argument errors when requested.
+
 ## 0.1.0
 
 - Check local LaTeX projects, plain text, Markdown and document text from the command line.

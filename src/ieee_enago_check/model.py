@@ -17,6 +17,9 @@ class Block:
     kind: str = "body"
     page: int | None = None
     paragraph: int | None = None
+    # Only the TeX reader creates these markers. Literal digits still count.
+    reference_spans: tuple[tuple[int, int], ...] = ()
+    numeric_math: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass
