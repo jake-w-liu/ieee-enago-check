@@ -173,7 +173,115 @@ A note\footnote{Omitted.} follows.""")
         for issue in ("missing", "circular", "custom"):
             self.assertTrue(any(issue in w.lower() for w in doc.warnings))
 
-    def test_no_macro_expansion_or_literal_code(self):
+    def test_literal_macros_in_nested_sources_are_mapped_to_their_use(self):
+        self.write("config/setup.tex", r"\input{numbers}")
+        self.write(
+            "config/numbers.tex",
+            r"""\newcommand*{\Copies}[0]{2{,}500}
+\newcommand\Label{red
+and blue}
+\newcommand{\Fraction}{12.5\%}""",
+        )
+        self.write(
+            "chapters/results.tex",
+            r"""\subsection[Brief]{\textit{\Label{}} samples}
+\begin{figure}
+\caption{We retained \Fraction{} of the \Copies{} cards.}
+\end{figure}
+The \Label{} cards
+are on display. See Fig.~\ref{cards}.""",
+        )
+        doc = self.read(r"""\input{config/setup}
+\title{A set of \Copies{} cards}
+\begin{document}
+\input{chapters/results}
+\end{document}""")
+        self.assertEqual(
+            [(b.kind, b.line, b.text) for b in doc.blocks],
+            [
+                ("title", 2, "A set of 2,500 cards"),
+                ("heading", 1, "red and blue samples"),
+                ("caption", 3, "We retained 12.5% of the 2,500 cards."),
+                ("body", 5, "The red and blue cards\nare on display. See Fig. 1."),
+            ],
+        )
+        self.assertTrue(all(b.source == "chapters/results.tex" for b in doc.blocks[1:]))
+        (span,) = doc.blocks[-1].reference_spans
+        self.assertEqual(doc.blocks[-1].text[slice(*span)], "1")
+        self.assertEqual(sum("use sites" in w for w in doc.warnings), 1)
+        self.assertFalse(any("Unknown command" in w for w in doc.warnings))
+
+    def test_literal_math_preserves_number_markers_and_excludes_expressions(self):
+        doc = self.read(r"""\newcommand{\Reading}{-2.1e-3}
+\newcommand{\Device}{sensor}
+The \Device{} reads \Reading{}~mV.
+We compare $\Reading$mV with \(\Reading{}\)~mV, $x+\Reading$, and $\Device$.""")
+        (block,) = doc.blocks
+        self.assertEqual(
+            block.text,
+            "The sensor reads -2.1e-3 mV.\nWe compare ⟨math⟩mV with ⟨math⟩ mV, ⟨math⟩, and ⟨math⟩.",
+        )
+        self.assertEqual(len(block.numeric_math), 2)
+        self.assertEqual(
+            [block.text[start : end + 2] for start, end in block.numeric_math],
+            ["⟨math⟩mV", "⟨math⟩ m"],
+        )
+
+    def test_redefinitions_are_local_to_groups_and_environments(self):
+        doc = self.read(r"""\newcommand{\CountA}{11}
+\providecommand{\CountA}{22}
+First \CountA, {\renewcommand{\CountA}{33}next \CountA}, last \CountA.
+\begin{abstract}
+\renewcommand{\CountA}{44}
+\begin{keywords}\renewcommand{\CountA}{55}Group \CountA\end{keywords}
+Still \CountA.
+\end{abstract}
+Again \CountA.""")
+        self.assertEqual(
+            [(b.kind, b.text) for b in doc.blocks],
+            [
+                ("body", "First 11, next 33, last 11."),
+                ("keywords", "Group 55"),
+                ("abstract", "Still 44."),
+                ("body", "Again 11."),
+            ],
+        )
+
+    def test_unsupported_redefinitions_cannot_reuse_old_values(self):
+        for replacement in (
+            r"\renewcommand{\Amount}[1]{100}",
+            r"\renewcommand{\Amount}[1][20]{#1}",
+            r"\renewcommand{\Amount}{\Other}",
+            r"\renewcommand{\Amount}{\Amount}",
+            r"\def\Amount#1{100}",
+            r"{\gdef\Amount{100}}",
+        ):
+            with self.subTest(replacement=replacement):
+                doc = self.read(
+                    r"\newcommand{\Amount}{77}\newcommand{\Other}{99}"
+                    + replacement
+                    + r"The \Amount{outer text} remains."
+                )
+                self.assertEqual(doc.blocks[0].text, "The outer text remains.")
+                self.assertTrue(any("unsupported macro" in w for w in doc.warnings))
+
+    def test_literal_macros_never_resolve_input_paths_or_run_commands(self):
+        self.write("private.tex", "Do not read.")
+        doc = self.read(r"""\newcommand{\Hidden}{\input{private}}
+\newcommand{\Nested}{\Hidden}
+Only \Nested{} visible.""")
+        self.assertEqual([b.text for b in doc.blocks], ["Only visible."])
+        self.assertEqual(doc.sources, [self.root / "main.tex"])
+        self.assertTrue(any("Unresolved TeX input" in w for w in doc.warnings))
+        with self.assertRaisesRegex(InputError, "literal local TeX input"):
+            self.read(r"\newcommand{\Filename}{private}Body.\input{\Filename}")
+
+    def test_literal_replacements_share_the_expanded_size_limit(self):
+        definition = r"\newcommand{\Chunk}{" + "a" * 65_536 + "}"
+        with self.assertRaisesRegex(InputError, "size exceeds"):
+            self.read(definition + r"\Chunk{}" * 256)
+
+    def test_no_executable_macro_expansion_or_literal_code(self):
         doc = self.read(r"""\newcommand{\unused}[1]{\input{../ignore}}
 \begin{verbatim}\input{../ignore}\end{verbatim}
 Only \verb|\input{../ignore}| prose.""")

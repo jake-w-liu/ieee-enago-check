@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__
 from .grammar import OfflineGrammar, spelling
 from .model import CATEGORIES, STYLE, Block, Document, Finding, InputError
-from .rules import builtin, counted_text, prose_text, word_count
+from .rules import builtin, counted_text, masked, prose_text, sentences, word_count
 from .technical import technical
 
 WEIGHTS = {"correctness": 0.50, "readability": 0.25, "conciseness": 0.25}
@@ -69,7 +69,7 @@ def _locate(block: Block, item: Finding, ordinal: int) -> dict:
 def require_manuscript(document: Document) -> None:
     """Check the source tree before returning a score or verifying a record."""
     head = "\n".join(b.text.strip() for b in document.blocks[:5] if b.text.strip())
-    if re.match(r"Language check report\s+File\b", head, re.I):
+    if re.match(r"Language\s+check\s+report\s+File\b", head, re.I):
         raise InputError("This appears to be a saved report. Use the report command.")
     for warning in document.warnings:
         if warning.startswith(
@@ -81,6 +81,30 @@ def require_manuscript(document: Document) -> None:
             )
         ):
             raise InputError(f"{warning} Resolve all TeX inputs before checking the document.")
+
+
+def extraction_summary(document: Document) -> dict[str, int]:
+    """Measure what's missing from prose without treating formulas as mistakes."""
+    total = with_math = formulas = references = 0
+    for block in document.blocks:
+        if block.kind not in {"body", "abstract", "caption"}:
+            continue
+        references += len(block.reference_spans)
+        text = masked(counted_text(block))
+        formulas += text.count("⟨math⟩")
+        for start, end in sentences(text):
+            sentence = text[start:end]
+            # An isolated display is not a prose sentence.
+            if not re.search(r"[^\W\d_]", prose_text(sentence)):
+                continue
+            total += 1
+            with_math += int("⟨math⟩" in sentence)
+    return {
+        "prose_sentences": total,
+        "sentences_with_math": with_math,
+        "math_placeholders": formulas,
+        "reference_placeholders": references,
+    }
 
 
 def analyze(
@@ -143,6 +167,7 @@ def analyze(
         "sources": sources,
         "blocks": len(document.blocks),
         "words": words,
+        "extraction": extraction_summary(document),
         "categories": categories,
         "local_score": index,
         "language_issues": sum(counts[c] for c in CATEGORIES),

@@ -71,7 +71,8 @@ _NOUNS = (
     "design dataset error variable function condition panel line cut case wave power path "
     "family sum width length increment term quantity component point frequency limit "
     "rate difference amplitude direction surface range angle reading table analysis "
-    "count number input output filter receiver source tube slot"
+    "count number input output filter receiver source tube slot detector constraint "
+    "predictor iteration"
 ).split()
 
 
@@ -98,32 +99,56 @@ VERBS = {
         "allow cause produce increase decrease reach collapse conceal widen follow "
         "travel vanish cross stay underestimate overestimate differ vary approach depend "
         "remain converge satisfy change hold appear exceed cover match imply explain "
-        "pass become measure"
+        "pass become measure confirm reveal verify exhibit establish determine perform "
+        "outperform behave consist enable remove fail analyze analyse detect compute "
+        "derive calculate simulate evaluate estimate minimize maximize validate obtain "
+        "solve examine investigate distinguish generalize"
     ).split()
 }
 VERBS.update(are="is", were="was", have="has", do="does")
 _BASE = _either(VERBS)
 _THIRD = _either(VERBS.values())
-_MODAL_ERRORS = _either(["been", "being", *(v for v in VERBS.values() if v != "was")])
+_MODAL_ERRORS = _either(
+    ["are", "were", "been", "being", *(v for v in VERBS.values() if v != "was")]
+)
 _MODIFIERS = (
     r"(?:(?:(?:[a-z]+-)+[a-z]+|first|second|third|initial|final|local|global|"
     r"numerical|experimental|proposed|calculated|measured|recorded|estimated|observed|predicted|"
     r"corresponding|creeping|incident|reflected|scattered|launch|ray|plane|"
     r"total|average|mean|peak|relative|absolute|maximum|minimum|same|new)\s+){0,2}"
 )
-_QUALIFIER = rf"(?:\s+of\s+(?:the|their|our|its|these|those|this|that)\s+{_MODIFIERS}(?:{_NOUN}|{_PLURAL}))?"
+_QUALIFIER = (
+    rf"(?:\s+of\s+(?:(?:the|their|our|its|these|those|this|that)\s+)?"
+    rf"{_MODIFIERS}(?:{_NOUN}|{_PLURAL}))?"
+)
+_ADVERB = (
+    r"(?:(?:also|already|always|clearly|closely|consistently|directly|frequently|generally|"
+    r"never|normally|often|only|rarely|significantly|sometimes|still|strongly|therefore|thus|"
+    r"typically|usually)\s+)?"
+)
 # An ambiguous stem can head a compound noun ("test report") or act as a
 # verb ("tests report"). Prefer the compound if a separate predicate follows.
 _NOUN_OR_VERB = (
     "change increase decrease result list report plot lead cross stay use "
-    "approach reach collapse match cover display yield cause hold pass measure".split()
+    "approach reach collapse match cover display yield cause hold pass measure estimate solve".split()
 )
 _HEAD = _either(_NOUN_OR_VERB)
 _PLURAL_HEADS = {VERBS[word] for word in _NOUN_OR_VERB}
 _HEADS = _either(sorted(_PLURAL_HEADS))
 _CLEAR_BASE = _either(word for word in VERBS if word not in _NOUN_OR_VERB)
 _DETERMINER = r"(?:the|an?|our|their|its|this|that|these|those)"
-_MODAL = r"(?:can|could|may|might|must|will|would|should)"
+_MODAL = r"(?:can|cannot|could|may|might|must|will|would|should)"
+_PLURAL_DET = r"(?:these|those|the|our|their|its)"
+_PARTITIVE = r"(?:(?:both|all|many|most|some|several|few)\s+of\s+)?"
+_PLURAL_NOUN = rf"{_MODIFIERS}(?:{_PLURAL}|{_NOUN}\s+(?P<compound>{_HEADS}))"
+# These verbs take a direct object, unlike "assuming" or "knowing", which
+# can introduce a clause. Require a single action at a clause boundary to
+# diagnose a plural predicate. Coordinated actions can take a plural verb.
+_ACTION = (
+    r"(?:adding|averaging|combining|comparing|filtering|measuring|merging|multiplying|"
+    r"plotting|removing|scaling|subtracting|summing|using)"
+)
+_CLAUSE_START = r"(?:^|(?<=[.!?;:,])\s+)"
 # A final -eed often belongs to the stem, as in "change speed".
 _PAST = r"(?:[a-z]{3,}(?<!e)ed|agreed|became|began|came|did|fell|grew|rose|took|went)"
 # In "these test reports the clerk filed were late" the next determiner
@@ -167,39 +192,58 @@ _PATTERNS = (
     (
         "plural-agreement",
         "correctness",
-        rf"(?:\b(?:these|those|both|the|our|their|its)\s+{_MODIFIERS}|^|(?<=[.?!])\s+)"
-        rf"(?:{_PLURAL}|{_NOUN}\s+(?P<compound>{_HEADS})){_QUALIFIER}"
-        rf"(?:\s+⟨math⟩\s+and\s+⟨math⟩)?{_PAREN}\s+(?P<verb>{_THIRD})\b(?!-)",
+        rf"(?:\b(?:{_PARTITIVE}{_PLURAL_DET}|both)\s+|^|(?<=[.?!])\s+)"
+        rf"{_PLURAL_NOUN}{_QUALIFIER}"
+        rf"(?:\s+⟨math⟩\s+and\s+⟨math⟩)?{_PAREN}\s+{_ADVERB}(?P<verb>{_THIRD})\b(?!-)",
         "The plural subject appears to take a singular verb.",
         "Use a plural verb if the noun is the subject.",
     ),
     (
         "singular-agreement",
         "correctness",
-        rf"\b(?!a\s+number\s+of\b)(?:the|this|our|their|its|each|every|a|an)\s+{_MODIFIERS}{_NOUN}"
-        rf"(?:\s+{_HEAD})?{_QUALIFIER}{_PAREN}\s+(?P<verb>{_BASE})\b(?!-)",
+        rf"(?:\b(?!a\s+(?:number|range)\s+of\b)(?:the|this|our|their|its|each|every|a|an)"
+        rf"\s+{_MODIFIERS}{_NOUN}(?:\s+{_HEAD})?"
+        rf"|{_CLAUSE_START}{_ACTION}\s+{_PLURAL_DET}\s+{_PLURAL_NOUN})"
+        rf"{_QUALIFIER}{_PAREN}\s+{_ADVERB}(?P<verb>{_BASE})\b(?!-)",
         "The singular subject appears to take a plural verb.",
         "Check subject–verb agreement.",
     ),
     (
         "demonstrative-number",
         "correctness",
-        rf"\b(?:(?:(?:these|those)\s+{_NOUN}|this\s+{_PLURAL})\s+(?:{_BASE}|{_THIRD})"
-        rf"|this\s+{_NOUN}\s+{_HEADS}\s+{_CLEAR_BASE})\b",
+        rf"\b(?:(?:(?:these|those)\s+{_MODIFIERS}{_NOUN}|this\s+{_MODIFIERS}{_PLURAL})"
+        rf"\s+(?:{_BASE}|{_THIRD})|this\s+{_MODIFIERS}{_NOUN}\s+{_HEADS}\s+{_CLEAR_BASE})\b(?!-)",
         "The demonstrative and the following noun appear to disagree in number.",
         "Pair ‘this’ or ‘that’ with a singular noun and ‘these’ or ‘those’ with a plural noun.",
     ),
     (
         "pronoun-agreement",
         "correctness",
-        r"\b(?:(?:we|they|you)\s+(?:is|was|has|does)\b|(?:this|it)\s+(?:are|have|do)\b)(?!\s+(?:the|a)\s+same)",
+        rf"\b(?:(?-i:[Ww]e|[Tt]hey)\s+{_ADVERB}(?P<plural>{_THIRD})|"
+        rf"(?:you\s+{_ADVERB}(?:is|was|has|does)|this\s+(?:are|have|do)))\b(?!-)",
         "The pronoun and verb appear to disagree.",
         "Match the verb to the subject.",
     ),
     (
+        "existential-agreement",
+        "correctness",
+        rf"{_CLAUSE_START}there\s+(?P<verb>is|was)\s+"
+        rf"(?:two|three|four|five|six|seven|eight|nine|ten|many|multiple|several|[2-9]|\d{{2,}})"
+        rf"\s+{_MODIFIERS}{_PLURAL}\b(?!-)",
+        "The verb after ‘there’ introduces a plural count.",
+        "Use ‘are’ or ‘were’ for the plural.",
+    ),
+    (
+        "missing-space-after-comma",
+        "correctness",
+        r"(?<=[a-z]),(?=(?:and|but|whereas|which|while|although|however|because|where)\s+[a-z])",
+        "A clause starts immediately after a comma.",
+        "Add a space after the comma.",
+    ),
+    (
         "modal-verb",
         "correctness",
-        rf"\b(?:can|could|should|must|will|would|may|might)\s+{_MODAL_ERRORS}\b(?!-)",
+        rf"\b{_MODAL}\s+(?:not\s+)?{_ADVERB}{_MODAL_ERRORS}\b(?!-)",
         "A modal normally takes a base-form verb.",
         "Use the base form after the modal.",
     ),
@@ -220,9 +264,10 @@ _PATTERNS = (
     (
         "agreement-each",
         "correctness",
-        r"\b(?:each|one)\s+of\s+(?:these|the|our)\s+(?:methods|experiments|cases|tests|values|samples)\s+(?:are|have|were)\b",
+        rf"\b(?:each|one)\s+of\s+{_PLURAL_DET}\s+{_PLURAL_NOUN}"
+        rf"{_QUALIFIER}\s+{_ADVERB}(?P<verb>{_BASE})\b(?!-)",
         "The head of this subject is singular.",
-        "Check whether ‘is’, ‘has’, or ‘was’ fits here.",
+        "Use a singular verb if ‘each’ or ‘one’ is the subject.",
     ),
     (
         "redundant-comparative",
@@ -326,13 +371,45 @@ _DEPENDENT = re.compile(
     r"about|along|toward|at|during|outside|inside|beyond|like|except)\s+$",
     re.I,
 )
-# In "Testing the sensors is easy", the sensors are the object.
-# Keep checks for clauses introduced by "assuming" or ending at a comma,
-# as in "Thinking the sensors is faulty, we replaced them."
+# In "Testing the sensors is easy, even here", a trailing comma does not
+# turn the object into the subject. Only verbs that can introduce a clause
+# need the extra check for "Thinking the sensors is faulty, we stopped."
+_ACTION_OBJECT = re.compile(rf"\b{_ACTION}\s+$", re.I)
 _GERUND_START = re.compile(
-    r"(?:^|[.!?;]\s+)(?!(?:assuming|providing|supposing)\b)[a-z]{2,}ing\s+$", re.I
+    rf"(?:{_CLAUSE_START}|\b(?:and|or|but|because|although|that|whether|if|when|while|"
+    r"of|for|with|without|by|to|from|on|in|against)\s+)"
+    r"(?:(?:[a-z]+ly|even|thus|hence|then|not)\s+){0,2}"
+    r"(?!(?:assuming|providing|supposing|morning|evening|spring)\b)([a-z]{2,}ing)\s+$",
+    re.I,
 )
-_BEFORE_COMMA = re.compile(r"[^.!?;,]*(?:\.\d[^.!?;,]*)*,")
+_CLAUSE_GERUNDS = {
+    "arguing",
+    "believing",
+    "claiming",
+    "concluding",
+    "expecting",
+    "finding",
+    "knowing",
+    "noticing",
+    "noting",
+    "observing",
+    "reporting",
+    "thinking",
+}
+_BEFORE_COMMA = re.compile(
+    r"[^.!?;,]*(?:\.\d[^.!?;,]*)*,(?!\s*(?:and|or|but|which|whereas|especially|even)\b)",
+    re.I,
+)
+_BARE_INFINITIVE = re.compile(
+    r"\b(?:let|lets|letting|make|makes|making|made|help|helps|helped|helping|"
+    r"see|sees|saw|seeing|observe|observes|observed|observing|watch|watched)\s+$",
+    re.I,
+)
+_MANDATIVE = re.compile(
+    r"\b(?:(?:require|request|recommend|suggest|insist|propos|ask|demand|stipulat)\w*|"
+    r"essential|necessary|important|critical|vital|imperative)\s+that\s+$",
+    re.I,
+)
 _CONDITION = re.compile(r"\b(?:if|whether|unless)\s+$", re.I)
 _RELATIVE = re.compile(r"\b(?:who|whom|which|that)\s+[\w'-]+(?:\s+[\w'-]+){0,3}\s+$", re.I)
 _NEW_CLAUSE = re.compile(
@@ -409,6 +486,49 @@ def _starts_with_vowel_sound(word: str) -> bool | None:
     return w[0] in "aeiou"
 
 
+def _skip_agreement(rule: str, match: re.Match[str]) -> bool:
+    """Check whether the apparent subject and verb belong to the same clause."""
+    text = match.string
+    start, end = match.span()
+    left = max(0, start - 72)
+    prefix = text[left:start]
+    verb = match["verb"].lower()
+    if (_DEPENDENT.search(prefix) and not _NEW_CLAUSE.search(prefix)) or _RELATIVE.search(
+        prefix
+    ):
+        return True
+    if rule == "plural-agreement":
+        if _ACTION_OBJECT.search(prefix):
+            return True
+        gerund = _GERUND_START.search(text, left, start)
+        if gerund and (
+            gerund[1].lower() not in _CLAUSE_GERUNDS or not _BEFORE_COMMA.match(text, end)
+        ):
+            return True
+        # "What distinguishes the methods is speed" has a clausal subject.
+        if verb in {"is", "was"} and re.search(r"\bwhat\s+[a-z]+(?:s|ed)\s+$", prefix, re.I):
+            return True
+        # "The table lists changes" can end in a plural object.
+        return bool(
+            match["compound"] and verb in _PLURAL_HEADS and not _OBJECT.match(text, end)
+        )
+
+    if verb == "were" and _CONDITION.search(prefix):
+        return True  # "If the price were lower"
+    # "We let the model vary" and "We require that the model converge"
+    # take base verbs. A finite "are" or "were" still needs agreement.
+    if verb not in {"are", "were"} and (
+        _BARE_INFINITIVE.search(prefix) or _MANDATIVE.search(prefix)
+    ):
+        return True
+    if rule == "agreement-each" and re.search(r"\bwhich\s+$", prefix, re.I):
+        return True
+    return bool(
+        verb in _NOUN_OR_VERB
+        and (_COMPOUND_TAIL.match(text, end) or _OBJECT_PREFIX.search(prefix))
+    )
+
+
 def builtin(block: Block) -> Iterator[Finding]:
     text = masked(block.text)
     for rule, category, pattern, message, suggestion in _PATTERNS:
@@ -431,48 +551,22 @@ def builtin(block: Block) -> Iterator[Finding]:
                     or (m[1].istitle() and m[0].endswith(m[1]))
                 ):
                     continue
+            if rule == "existential-agreement":
+                start, end = m.span("verb")
+            if rule == "pronoun-agreement" and m["plural"]:
+                start, end = m.span("plural")
             if rule in {"singular-agreement", "plural-agreement", "agreement-each"}:
-                left = max(0, start - 72)
-                prefix = text[left:start]
-                if (
-                    _DEPENDENT.search(prefix) and not _NEW_CLAUSE.search(prefix)
-                ) or _RELATIVE.search(prefix):
+                if _skip_agreement(rule, m):
                     continue
-                if (
-                    rule == "plural-agreement"
-                    and _GERUND_START.search(text, left, start)
-                    and not _BEFORE_COMMA.match(text, end)
-                ):
-                    continue
-                # Preserve the irrealis in "if the price were lower".
-                if _CONDITION.search(prefix) and m[0].lower().endswith("were"):
-                    continue
-                if re.search(
-                    r"\b(?:require|request|recommend|suggest|insist)\w*\s+that\s+$",
-                    prefix,
-                    re.I,
-                ):
-                    continue
-                if rule != "agreement-each":
-                    if (
-                        rule == "singular-agreement"
-                        and m["verb"].lower() in _NOUN_OR_VERB
-                        and (_COMPOUND_TAIL.match(text, end) or _OBJECT_PREFIX.search(prefix))
-                    ):
-                        continue
-                    if (
-                        rule == "plural-agreement"
-                        and m["compound"]
-                        and m["verb"].lower() in _PLURAL_HEADS
-                        and not _OBJECT.match(text, end)
-                    ):
-                        # "The table lists changes" can end in a plural object.
-                        continue
-                    # The verb can follow several lines of notation or qualifiers.
-                    start = m.start("verb")
+                # The verb can follow several lines of notation or qualifiers.
+                start = m.start("verb")
             if rule == "modal-verb":
-                if m[0].split()[0] == "May" or _NOUN_MODAL.search(
-                    text[max(0, start - 20) : start]
+                modal = m[0].split()[0]
+                # "This can contains paint" may refer to a container.
+                # In "This should work", "this" is a pronoun.
+                if modal == "May" or (
+                    modal.lower() in {"can", "will", "must", "might"}
+                    and _NOUN_MODAL.search(text[max(0, start - 20) : start])
                 ):
                     continue
             if rule == "range-preposition":
@@ -536,6 +630,26 @@ def builtin(block: Block) -> Iterator[Finding]:
     counted = counted_text(block)
     for start, end in sentences(text):
         sentence = text[start:end]
+        # Require a clear clause boundary. In 'we let it vary', the verb
+        # correctly takes the infinitive form. Allow 'if it were'.
+        for match in re.finditer(
+            rf"(?:^|\b(?:[Ww]hen|[Bb]ecause|[Ww]hereas|[Uu]nless|[Ii]f)\s+)"
+            rf"\s*[Ii]t\s+{_ADVERB}(?P<verb>{_BASE})\b(?!-)",
+            sentence,
+        ):
+            if match["verb"] == "were" and match[0].startswith(
+                ("if", "If", "Unless", "unless")
+            ):
+                continue
+            first, last = match.span("verb")
+            yield Finding(
+                "pronoun-agreement",
+                "correctness",
+                start + first,
+                start + last,
+                "The pronoun ‘it’ takes a singular verb.",
+                VERBS[match["verb"]],
+            )
         count = word_count(counted[start:end])
         if count >= 46 or (count >= 36 and sentence.count(",") >= 5):
             lead = start + len(sentence) - len(sentence.lstrip())

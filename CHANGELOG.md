@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Run a local check alongside a saved report with `check --paired-report REPORT RECORD`. The checker verifies the recorded files before displaying the saved score. Errors in either result affect the default exit status.
+- Show how many prose sentences contain math and how many formula and reference placeholders the reader used. Recover simple text and numbers from literal zero-argument LaTeX commands.
+- Improve agreement checks for gerunds, partitives, adverbs, pronouns and plural counts. Handle more modal verbs and flag missing spaces before clauses.
+- Read wrapped score headings and compact report labels. Reject extra numeric fields, malformed scores, duplicate metadata and inconsistent pairing records.
+
 ## 0.1.3
 
 - Recognize a gerund as the subject in sentences such as “Recycling the devices reduces waste.” The built-in checker previously treated the plural object as the subject. It still flags agreement errors in conditions and checks the following sentence independently.

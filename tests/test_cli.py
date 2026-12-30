@@ -159,6 +159,73 @@ class Command(unittest.TestCase):
         self.assertFalse(self.record.exists())
         self.invoke("compare", saved, self.write("other.txt", raw), code=2)
 
+    def test_report_header_spacing_cannot_bypass_detection(self):
+        raw = synthetic().replace("Language check report", "Language  check\treport")
+        saved = self.write("layout.txt", raw)
+        self.invoke("report", saved)
+        self.invoke("check", saved, code=2)
+        self.invoke("check", "-", text=raw, code=2)
+
+    def test_paired_report_keeps_reported_counts_and_score_separate(self):
+        report = synthetic().replace("Correctness 100", "Correctness 84")
+        report = report.replace("0 errors", "3 errors", 1).replace("score: 100", "score: 92")
+        self.write(self.report.name, report)
+        self.invoke("compare", self.source, self.report, "--record", self.record, code=1)
+        args = ("check", self.source, "--paired-report", self.report, self.record)
+        data = self.invoke(*args, code=1)
+        local = data["results"][0]
+        self.assertEqual((local["local_score"], local["language_issues"]), (100, 0))
+        self.assertNotIn("global_score", local)
+        self.assertEqual(data["paired_report"]["mode"], "unchanged_pair")
+        self.assertEqual(data["paired_report"]["report"], self.invoke("report", self.report))
+        self.assertEqual(data["local_minus_report"]["global_score"], 8)
+        self.assertEqual(data["local_minus_report"]["correctness.errors"], -3)
+        output = self.invoke(*args, "--fail-on", "never", json_out=False)
+        self.assertLess(output.index("Reported score 92"), output.index("Local rules 100"))
+        self.invoke(*args, "--fail-on", "info", code=1)
+        self.invoke(*args, "--ignore", "spelling", code=1)
+
+    def test_paired_report_requires_one_unchanged_project(self):
+        child = self.write("extra.tex", "The birds nest in the reeds.")
+        source = self.write("root.tex", r"\input{extra}")
+        report = self.write("paper.txt", synthetic(source.name))
+        pair = ("--paired-report", report, self.record)
+        self.invoke("check", source, *pair, code=2)
+        self.invoke("compare", source, report, "--record", self.record)
+        self.invoke("check", source, *pair)
+        self.invoke("check", "-", *pair, text="The birds nest in the reeds.", code=2)
+        self.invoke("check", source, child, *pair, code=2)
+        for file in (child, report, self.record):
+            old = file.read_bytes()
+            file.write_bytes(old + b"changed")
+            data = self.invoke("check", source, *pair, "--fail-on", "never", code=2)
+            self.assertNotIn("paired_report", data)
+            file.write_bytes(old)
+        self.invoke("check", source, *pair)
+
+    def test_extraction_counts_only_prose_and_reports_omitted_math(self):
+        path = self.write(
+            "example.tex",
+            r"\section{A heading $n$}"
+            "\n"
+            r"We compare $u$ and $v$ with the model~\cite{sample}. "
+            r"The label is 1. The gap is $0.5$~mm."
+            "\n\n"
+            r"\caption{The ratio $r$ in Fig.~\ref{frame}.}",
+        )
+        result = self.invoke("check", path)["results"][0]
+        self.assertEqual(
+            result["extraction"],
+            {
+                "prose_sentences": 4,
+                "sentences_with_math": 3,
+                "math_placeholders": 4,
+                "reference_placeholders": 2,
+            },
+        )
+        self.assertEqual(result["language_issues"], 0)
+        self.assertIn("3 of 4 sentences", self.invoke("check", path, json_out=False))
+
     def test_incomplete_tex_sources_are_not_scored(self):
         report = self.write("scores.txt", synthetic("paper.tex"))
         self.write("part.tex", "The lamp glows.")

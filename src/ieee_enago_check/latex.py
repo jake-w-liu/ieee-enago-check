@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import ChainMap
 from pathlib import Path
 
 from .model import Block, Document, InputError
@@ -15,7 +16,10 @@ _TOKEN = re.compile(
     re.S,
 )
 _MATH = "⟨math⟩"
-_NUMBER = re.compile(r"\s*[+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+\-]?\d+)?\s*")
+_NUMBER = re.compile(
+    r"\s*[+\-−]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+\-]?\d+)?\s*"
+)
+_MACRO_NAME = re.compile(r"\\[a-zA-Z]+")
 _ACCENTS = {
     "`": "\u0300",
     "'": "\u0301",
@@ -64,9 +68,13 @@ _ROLES = {"abstract": "abstract", "IEEEkeywords": "keywords", "keywords": "keywo
 _CONTAINERS = set(
     "table figure itemize enumerate description center quote quotation proof IEEEproof".split()
 )
-_DEFINITIONS = set(
-    "newcommand renewcommand providecommand DeclareRobustCommand def gdef".split()
-)
+_PRIMITIVES = {"def", "gdef", "edef", "xdef"}
+_DEFINITIONS = {
+    "newcommand",
+    "renewcommand",
+    "providecommand",
+    "DeclareRobustCommand",
+} | _PRIMITIVES
 _PREAMBLE = {
     "author",
     "thanks",
@@ -117,6 +125,34 @@ _LITERAL = {
     "@": "",
 }
 Token = tuple[str, int]
+
+
+def _typography(text: str) -> str:
+    return (
+        text.replace("---", "—")
+        .replace("--", "–")
+        .replace("~", " ")
+        .replace("``", "“")
+        .replace("''", "”")
+    )
+
+
+def _literal_text(body: list[Token]) -> str | None:
+    """Accept plain text and escaped punctuation only. Never re-lex a replacement."""
+    parts = []
+    for token, _ in body:
+        if token in ("{", "}"):
+            continue  # Pure grouping, e.g. 1{,}200.
+        if token.startswith("\\"):
+            if token not in (r"\%", r"\&", r"\$", r"\_", r"\#"):
+                return None
+            parts.append(token[1:])
+        elif any(c in token for c in "$#^_&") or token.count("\n") >= 2:
+            return None
+        else:
+            parts.append(_typography(token))
+    # Physical lines in a definition must not offset later diagnostics at its use site.
+    return " ".join("".join(parts).split()) or None
 
 
 def _lex(text: str) -> list[Token]:
@@ -179,6 +215,30 @@ class _Cursor:
         while self.group("[") is not None:
             pass
 
+    def definition(self, cmd: str) -> tuple[str, str | None]:
+        while self.peek().isspace():
+            self.next()
+        if cmd in _PRIMITIVES:
+            name = self.peek()
+            while self.peek() and self.peek() != "{":
+                self.next()
+            self.group()
+            return name, None
+        if not self.peek():
+            return "", None
+        name = self.arg() if self.peek() == "{" else self.next()[0]
+        parameters = self.group("[")
+        default = self.group("[")
+        body = self.group()
+        if (
+            not body
+            or not _MACRO_NAME.fullmatch(name)
+            or default is not None
+            or (parameters is not None and "".join(t for t, _ in parameters).strip() != "0")
+        ):
+            return name, None
+        return name, _literal_text(body)
+
     def accent(self, cmd: str) -> str | None:
         """Consume one TeX letter, leaving any unbraced word tail in the cursor."""
         old = self.i
@@ -237,6 +297,18 @@ class _Reader:
         self.stack: list[Path] = []
         self.bytes_left = 16 * 1024 * 1024
         self.unread_directives = 0
+        self.macros: ChainMap[str, str | None] = ChainMap()
+
+    def literal(self, token: str) -> str | None:
+        value = self.macros.get(token)
+        if value is not None:
+            self.bytes_left -= len(value.encode("utf-8"))
+            if self.bytes_left < 0:
+                raise InputError("Expanded TeX size exceeds the reader's limit.")
+            self.warn(
+                "Literal macros are mapped to their use sites. Check definitions before editing."
+            )
+        return value
 
     def warn(self, message: str) -> None:
         if message not in self.doc.warnings:
@@ -306,10 +378,23 @@ class _Reader:
         if depth > 40:
             raise InputError("Too many nested TeX prose groups.")
         cursor = _Cursor(tokens)
+        outer = self.macros
+        if depth:
+            self.macros = outer.new_child()
+        scope_depth = len(self.macros.maps)
+        roles: list[str] = []
         source = self.stack[-1].relative_to(self.root).as_posix()
         parts: list[str] = []
         markers: dict[int, str] = {}
         start = mapped_line = 0
+
+        def scope(opening: bool) -> None:
+            if opening:
+                if len(self.macros.maps) >= 40:
+                    raise InputError("Too many nested TeX prose groups.")
+                self.macros = self.macros.new_child()
+            elif len(self.macros.maps) > scope_depth:
+                self.macros = self.macros.parents
 
         def flush() -> None:
             nonlocal start
@@ -366,13 +451,19 @@ class _Reader:
                 if not cursor.peek().startswith((".", ",", ";", ":", "!", "?")):
                     emit(" ")
             else:
-                if _NUMBER.fullmatch(content):
+                value = content.strip().removesuffix("{}")
+                if _MACRO_NAME.fullmatch(value):
+                    value = self.literal(value) or value
+                if _NUMBER.fullmatch(value.replace("{,}", ",")):
                     markers[len(parts)] = "number"
                 emit(_MATH)
 
         while cursor.peek():
             token, line = cursor.next()
             cmd = token[1:].removesuffix("*") if token.startswith("\\") else ""
+            if token in ("{", "}") or cmd in ("begingroup", "endgroup"):
+                scope(token == "{" or cmd == "begingroup")
+                continue
             if preamble and cmd not in _PREAMBLE:
                 continue
             if token.isspace():
@@ -380,8 +471,6 @@ class _Reader:
                     flush()
                 else:
                     emit(" ")
-            elif token in ("{", "}"):
-                continue
             elif token == "$" or cmd in ("(", "["):
                 double = token == "$" and cursor.peek() == "$"
                 if double:
@@ -389,14 +478,7 @@ class _Reader:
                 end = {"(": "\\)", "[": "\\]"}.get(cmd, "$$" if double else "$")
                 math(cursor.until(end), double or cmd == "[")
             elif not cmd:
-                emit(
-                    " "
-                    if token == "~"
-                    else token.replace("---", "—")
-                    .replace("--", "–")
-                    .replace("``", "“")
-                    .replace("''", "”")
-                )
+                emit(_typography(token))
             elif cmd in ("begin", "end"):
                 raw = cursor.arg()
                 env = raw.removesuffix("*")
@@ -413,11 +495,14 @@ class _Reader:
                     math(cursor.until("", raw), env != "math")
                 else:
                     flush()
+                    scope(cmd == "begin")
                     if cmd == "begin":
                         cursor.options()
-                    if env in _ROLES:
-                        kind = _ROLES[env] if cmd == "begin" else "body"
-                    elif env not in _CONTAINERS:
+                        roles.append(kind)
+                        kind = _ROLES.get(env, kind)
+                    elif roles:
+                        kind = roles.pop()
+                    if env not in _ROLES and env not in _CONTAINERS:
                         self.warn(f"Unknown environment {env}. Review its extracted text.")
             elif cmd in _BLOCKS:
                 flush()
@@ -458,17 +543,21 @@ class _Reader:
                 cursor.group()
                 self.warn("Skipped footnotes.")
             elif cmd in _DEFINITIONS:
-                if cmd in ("def", "gdef"):
-                    while cursor.peek() and cursor.peek() != "{":
-                        cursor.next()
-                else:
-                    while cursor.peek().isspace():
-                        cursor.next()
-                    if cursor.group() is None and cursor.peek():
-                        cursor.next()
-                    cursor.options()
-                cursor.group()
-                self.warn("Skipped macro definitions. Custom commands are not expanded.")
+                name, value = cursor.definition(cmd)
+                if cmd == "providecommand" and name in self.macros:
+                    continue
+                if value is None:
+                    self.warn(
+                        "Skipped unsupported macro definitions. Only literal "
+                        "zero-argument commands are substituted."
+                    )
+                if _MACRO_NAME.fullmatch(name):
+                    # Even a skipped redefinition must invalidate a previously known value.
+                    self.macros[name] = value
+                    if cmd in ("gdef", "xdef"):
+                        for parent in self.macros.maps[1:]:
+                            if name in parent:
+                                parent[name] = None
             elif cmd.startswith("verb"):
                 self.warn("Skipped inline code.")
             elif cmd in _DROP:
@@ -493,8 +582,12 @@ class _Reader:
                 if cmd == "\\":
                     cursor.options()
             elif cmd not in _FORMAT:
-                self.warn(f"Unknown command \\{cmd}. Its arguments may appear as prose.")
+                if value := self.literal(token):
+                    emit(value)
+                else:
+                    self.warn(f"Unknown command \\{cmd}. Its arguments may appear as prose.")
         flush()
+        self.macros = outer
 
 
 def extract_tex(path: Path) -> Document:
